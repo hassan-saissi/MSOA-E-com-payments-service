@@ -3,4 +3,5 @@ target/
 .classpath
 .project
 *.log
-*.db
+*.dbnode_modules/
+node_modules/
