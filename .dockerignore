@@ -1,0 +1,6 @@
+target/
+data/
+.git/
+*.md
+docs/
+**/mock_gateway
