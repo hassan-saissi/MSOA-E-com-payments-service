@@ -22,19 +22,28 @@ public class PaymentRepository {
     @PostConstruct
     public void init() {
         try {
-            Class.forName("org.sqlite.JDBC");
+            Class.forName("org.postgresql.Driver");
         } catch (ClassNotFoundException e) {
-            throw new RuntimeException("SQLite JDBC Driver not found", e);
+            throw new RuntimeException(
+                    "PostgreSQL JDBC Driver not found", e);
         }
-        new java.io.File("data").mkdirs();
-        try (Connection conn = getConnection(); Statement st = conn.createStatement()) {
-            st.execute("CREATE TABLE IF NOT EXISTS payments ("
-                    + "id TEXT PRIMARY KEY, order_id TEXT NOT NULL UNIQUE, "
-                    + "amount REAL NOT NULL CHECK(amount >= 0), method TEXT NOT NULL, "
-                    + "status TEXT NOT NULL CHECK(status IN ('SUCCESS','FAILED','PENDING','REFUNDED')), "
-                    + "created_at TEXT NOT NULL)");
+
+        try (Connection conn = getConnection();
+                Statement st = conn.createStatement()) {
+
+            st.execute(
+                    "CREATE TABLE IF NOT EXISTS payments (" +
+                            "id TEXT PRIMARY KEY, " +
+                            "order_id TEXT NOT NULL UNIQUE, " +
+                            "amount DOUBLE PRECISION NOT NULL CHECK(amount >= 0), " +
+                            "method TEXT NOT NULL, " +
+                            "status TEXT NOT NULL CHECK(status IN " +
+                            "('SUCCESS','FAILED','PENDING','REFUNDED')), " +
+                            "created_at TEXT NOT NULL)");
+
         } catch (SQLException e) {
-            throw new RuntimeException("Cannot initialise payments table", e);
+            throw new RuntimeException(
+                    "Cannot initialise payments table", e);
         }
     }
 
