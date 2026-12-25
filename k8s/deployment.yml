@@ -5,6 +5,9 @@ metadata:
   labels:
     app: payments-service
 spec:
+  # Initial number of replicas (lab value). Once hpa.yml is applied, the HPA
+  # takes over and changes this number between 1 and 6.
+  # Note: re-applying this file resets the replicas to 3.
   replicas: 3
   selector:
     matchLabels:
@@ -16,12 +19,15 @@ spec:
     spec:
       containers:
         - name: payments-service
-          image: hassan514saissi/payments-service:1.0
+          image: hassan514saissi/payments-service:1.1
           ports:
             - containerPort: 8085
           env:
+            # CockroachDB (PostgreSQL wire protocol), reached through the Service
+            # "cockroachdb" defined in k8s/cockroachdb/. DB_URL overrides db.url of
+            # microprofile-config.properties (localhost would be the Pod itself).
             - name: DB_URL
-              value: "jdbc:sqlite:/opt/payara/data/payments.db"
+              value: "jdbc:postgresql://cockroachdb:26257/payments_db?user=root&sslmode=disable"
             - name: FRONTEND_URL
               value: "http://localhost:5173"
             - name: ORDERS_SERVICE_URL
@@ -35,15 +41,24 @@ spec:
             - name: RABBITMQ_PASSWORD
               value: "guest"
             - name: GATEWAY_URL
-              value: "http://api-gateway:8080"
+              value: "http://gateway-service:8080"
             - name: SERVICE_NAME
               value: "payments-service"
             - name: SERVICE_ADDRESS
               value: "http://payments-service:8085"
           resources:
             requests:
-              cpu: "300m"
+              # LAB 9: the HPA computes utilization as (CPU usage / CPU request),
+              # so this value MUST be the one given in the lab statement (200m).
+              cpu: "200m"
               memory: "384Mi"
             limits:
               cpu: "750m"
               memory: "768Mi"
+          # A new Pod created by the HPA only receives traffic (and is only counted
+          # as "ready" for the average) once Payara Micro is listening on 8085.
+          readinessProbe:
+            tcpSocket:
+              port: 8085
+            initialDelaySeconds: 30
+            periodSeconds: 10

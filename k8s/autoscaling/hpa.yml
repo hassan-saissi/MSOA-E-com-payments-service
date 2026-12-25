@@ -1,0 +1,24 @@
+# LAB 9 - Question 2: Horizontal Pod Autoscaler for the payments service
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: payments-hpa
+spec:
+  scaleTargetRef:               # the Deployment whose replicas the HPA controls
+    apiVersion: apps/v1
+    kind: Deployment
+    name: payments-deployment
+  minReplicas: 1                # lab: minimum number of replicas
+  maxReplicas: 6                # lab: maximum number of replicas
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70   # lab: target CPU utilization (70% of the 200m request = 140m)
+  behavior:
+    scaleDown:
+      # Default is 300 s. Shortened to 60 s so the scale-down is visible during the lab.
+      # Remove this block to use the Kubernetes default.
+      stabilizationWindowSeconds: 60

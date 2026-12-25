@@ -1,0 +1,98 @@
+# Single-node CockroachDB for the Payments service (lab / local cluster only).
+# --insecure matches the "sslmode=disable&user=root" URL used by the service.
+# If you already pulled a CockroachDB image in LAB 8, use the same tag here.
+apiVersion: v1
+kind: Service
+metadata:
+  name: cockroachdb              # host name used in DB_URL
+  labels:
+    app: cockroachdb
+spec:
+  type: ClusterIP                # internal only
+  selector:
+    app: cockroachdb
+  ports:
+    - name: sql
+      port: 26257                # JDBC / SQL port
+      targetPort: 26257
+    - name: http
+      port: 8080                 # admin UI (kubectl port-forward svc/cockroachdb 8081:8080)
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: cockroachdb
+spec:
+  serviceName: cockroachdb
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cockroachdb
+  template:
+    metadata:
+      labels:
+        app: cockroachdb
+    spec:
+      containers:
+        - name: cockroachdb
+          image: cockroachdb/cockroach:v24.1.0
+          args:
+            - start-single-node
+            - --insecure
+            - --http-addr=0.0.0.0:8080
+            - --cache=.25
+            - --max-sql-memory=.25
+          ports:
+            - containerPort: 26257
+              name: sql
+            - containerPort: 8080
+              name: http
+          readinessProbe:
+            httpGet:
+              path: /health?ready=1
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              memory: "1Gi"
+          volumeMounts:
+            - name: datadir
+              mountPath: /cockroach/cockroach-data   # persistent storage for the data
+  volumeClaimTemplates:
+    - metadata:
+        name: datadir
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
+---
+# Creates the DATABASE (payments_db) and the TABLE (payments) as soon as CockroachDB is ready.
+# The table has the same definition as in PaymentRepository.init(), which stays harmless
+# because it uses CREATE TABLE IF NOT EXISTS.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: cockroachdb-init
+spec:
+  backoffLimit: 10
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: init
+          image: cockroachdb/cockroach:latest
+          command:
+            - /bin/sh
+            - -c
+            - |
+              until /cockroach/cockroach sql --insecure --host=cockroachdb:26257 \
+                    --execute="CREATE DATABASE IF NOT EXISTS payments_db" \
+                    --execute="CREATE TABLE IF NOT EXISTS payments_db.public.payments (id TEXT PRIMARY KEY, order_id TEXT NOT NULL UNIQUE, amount DOUBLE PRECISION NOT NULL CHECK(amount >= 0), method TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('SUCCESS','FAILED','PENDING','REFUNDED')), created_at TEXT NOT NULL)"; do
+                echo "waiting for CockroachDB..."; sleep 3
+              done

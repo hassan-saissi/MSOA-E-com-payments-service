@@ -5,3 +5,4 @@ target/
 *.log
 *.dbnode_modules/
 node_modules/
+k8s/gateway
