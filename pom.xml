@@ -49,6 +49,21 @@
             <artifactId>amqp-client</artifactId>
             <version>5.20.0</version>
         </dependency>
+
+        <!-- LAB 9 Problem 2: JWT signature verification (RS256, public key of Auth) -->
+        <dependency>
+            <groupId>com.nimbusds</groupId>
+            <artifactId>nimbus-jose-jwt</artifactId>
+            <version>9.40</version>
+        </dependency>
+
+        <!-- Unit tests of the JWT verification (mvn test). The Docker build skips tests. -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>5.10.2</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
@@ -62,6 +77,11 @@
                     <source>17</source>
                     <target>17</target>
                 </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.2.5</version>
             </plugin>
             <!-- Payara Micro Maven Plugin -->
             <plugin>

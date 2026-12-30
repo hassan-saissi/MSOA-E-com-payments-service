@@ -2,13 +2,19 @@ package com.msoa.payments.controller;
 
 import com.msoa.payments.messaging.ShipmentPublisher;
 import com.msoa.payments.model.Payment;
+import com.msoa.payments.security.ApiError;
 import com.msoa.payments.service.PaymentService;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.*;
+import jakarta.ws.rs.core.Context;
+import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.SecurityContext;
 import jakarta.json.Json;
 import jakarta.json.JsonObject;
+import jakarta.json.JsonString;
+import jakarta.json.JsonValue;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 import java.io.StringReader;
@@ -17,12 +23,23 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.List;
-import java.util.Optional;
 
+/**
+ * Every request has already been authenticated by JwtAuthFilter (no public endpoint).
+ * Authorization rules of this class (team decision 7):
+ *  - GET /payments                : ADMIN only
+ *  - GET /payments/order/{id}     : ADMIN, or the CUSTOMER who owns the order
+ *  - POST /payments               : CUSTOMER who owns the order, or ADMIN
+ * Ownership of an order is checked with the Orders service, to which the user's token is forwarded
+ * (team decision 9), and again here when the order carries its owner.
+ */
 @Path("/payments")
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
 public class PaymentResource {
+
+    /** Names under which the Orders service may expose the owner of an order. */
+    private static final List<String> ORDER_OWNER_FIELDS = List.of("userId", "user_id", "customerId");
 
     @Inject
     private PaymentService paymentService;
@@ -41,25 +58,104 @@ public class PaymentResource {
         return Response.status(status).entity(body).build();
     }
 
-    // Récupérer tous les paiements
+    private static boolean isAdmin(SecurityContext sc) {
+        return sc.isUserInRole("ADMIN");
+    }
+
+    private static boolean isCustomerOrAdmin(SecurityContext sc) {
+        return sc.isUserInRole("CUSTOMER") || sc.isUserInRole("ADMIN");
+    }
+
+    /** The Authorization header of the incoming request, forwarded unchanged to the Orders service. */
+    private static String authorization(HttpHeaders headers) {
+        return headers.getHeaderString(HttpHeaders.AUTHORIZATION);
+    }
+
+    private HttpRequest.Builder ordersRequest(String path, String authorization) {
+        HttpRequest.Builder builder = HttpRequest.newBuilder().uri(URI.create(ordersServiceUrl + path));
+        if (authorization != null) {
+            builder.header("Authorization", authorization);
+        }
+        return builder;
+    }
+
+    /**
+     * Decides from the answer of the Orders service whether the caller may use this order.
+     * @return null when access is allowed, otherwise the response to send
+     */
+    private Response orderAccessDenied(HttpResponse<String> orderResponse, SecurityContext sc) {
+        int status = orderResponse.statusCode();
+        if (status == 404) {
+            return error(Response.Status.NOT_FOUND, "Order not found");
+        }
+        if (status == 403) {
+            return ApiError.forbidden("You are not allowed to use this order");
+        }
+        if (status != 200) {
+            return error(Response.Status.BAD_GATEWAY, "Orders service error");
+        }
+        if (!isAdmin(sc)) {
+            JsonObject order = Json.createReader(new StringReader(orderResponse.body())).readObject();
+            for (String field : ORDER_OWNER_FIELDS) {
+                JsonValue owner = order.get(field);
+                if (owner != null && owner.getValueType() != JsonValue.ValueType.NULL) {
+                    String ownerId = (owner instanceof JsonString s) ? s.getString() : owner.toString();
+                    if (!ownerId.equals(sc.getUserPrincipal().getName())) {
+                        return ApiError.forbidden("This order belongs to another user");
+                    }
+                    break;
+                }
+            }
+        }
+        return null;
+    }
+
+    // Récupérer tous les paiements (ADMIN only)
     @GET
-    public Response getAllPayments() {
+    public Response getAllPayments(@Context SecurityContext sc) {
+        if (!isAdmin(sc)) {
+            return ApiError.forbidden("Only an administrator can list all payments");
+        }
         List<Payment> payments = paymentService.getAllPayments();
         return Response.ok(payments).build();
     }
 
-    // Récupérer un paiement par son ID
+    // Récupérer un paiement par l'ID de sa commande (ADMIN, or the CUSTOMER who owns the order)
     @GET
     @Path("order/{orderId}")
-    public Response getPaymentById(@PathParam("orderId") String orderId) {
+    public Response getPaymentById(@PathParam("orderId") String orderId,
+                                   @Context SecurityContext sc,
+                                   @Context HttpHeaders headers) {
+        if (!isCustomerOrAdmin(sc)) {
+            return ApiError.forbidden("Role CUSTOMER or ADMIN required");
+        }
+        if (!isAdmin(sc)) {
+            try {
+                HttpResponse<String> orderResponse = httpClient.send(
+                        ordersRequest("/" + orderId, authorization(headers)).GET().build(),
+                        HttpResponse.BodyHandlers.ofString());
+                Response denied = orderAccessDenied(orderResponse, sc);
+                if (denied != null) {
+                    return denied;
+                }
+            } catch (Exception e) {
+                return error(Response.Status.INTERNAL_SERVER_ERROR, "Internal error: " + e.getMessage());
+            }
+        }
         return paymentService.getPaymentByOrderId(orderId)
                 .map(p -> Response.ok(p).build())
                 .orElseGet(() -> error(Response.Status.NOT_FOUND, "Payment not found for order " + orderId));
     }
 
-    // Créer un paiement avec intégration réelle Orders-Service
+    // Créer un paiement avec intégration réelle Orders-Service (CUSTOMER who owns the order, or ADMIN)
     @POST
-    public Response createPayment(Payment payment) {
+    public Response createPayment(Payment payment,
+                                  @Context SecurityContext sc,
+                                  @Context HttpHeaders headers) {
+        if (!isCustomerOrAdmin(sc)) {
+            return ApiError.forbidden("Role CUSTOMER or ADMIN required");
+        }
+        String authorization = authorization(headers);
         try {
             if (payment == null || payment.getOrderId() == null || payment.getOrderId().isBlank()) {
                 return error(Response.Status.BAD_REQUEST, "orderId is required");
@@ -70,16 +166,15 @@ public class PaymentResource {
             }
             String orderId = payment.getOrderId();
 
-            // 1. Verify the order
-            HttpRequest checkRequest = HttpRequest.newBuilder()
-                    .uri(URI.create(ordersServiceUrl + "/" + orderId))
-                    .GET().build();
-            HttpResponse<String> checkResponse = httpClient.send(checkRequest, HttpResponse.BodyHandlers.ofString());
+            // 1. Verify the order (the user's token is forwarded: Orders also applies its own rules)
+            HttpResponse<String> checkResponse = httpClient.send(
+                    ordersRequest("/" + orderId, authorization).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
 
-            if (checkResponse.statusCode() == 404)
-                return error(Response.Status.NOT_FOUND, "Order not found");
-            if (checkResponse.statusCode() != 200)
-                return error(Response.Status.BAD_GATEWAY, "Orders service error");
+            Response denied = orderAccessDenied(checkResponse, sc);
+            if (denied != null) {
+                return denied;
+            }
 
             JsonObject order = Json.createReader(new StringReader(checkResponse.body())).readObject();
             String status = order.getString("status", "");
@@ -94,9 +189,8 @@ public class PaymentResource {
             toSave.setMethod(method);
             Payment created = paymentService.createPayment(toSave);
 
-            // 3. Mark the order PAID
-            HttpRequest patch = HttpRequest.newBuilder()
-                    .uri(URI.create(ordersServiceUrl + "/" + orderId + "/status"))
+            // 3. Mark the order PAID (token forwarded)
+            HttpRequest patch = ordersRequest("/" + orderId + "/status", authorization)
                     .header("Content-Type", "application/json")
                     .method("PATCH", HttpRequest.BodyPublishers.ofString("{\"status\":\"PAID\"}"))
                     .build();

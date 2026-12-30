@@ -4,7 +4,8 @@ WORKDIR /app
 COPY pom.xml .
 RUN mvn -B dependency:go-offline
 COPY src ./src
-RUN mvn -B clean package -DskipTests
+# maven.test.skip also skips the COMPILATION of src/test: the image never depends on the tests (run them with `mvn test`)
+RUN mvn -B clean package -Dmaven.test.skip=true
 
 # Stage 2: run on Payara Micro
 FROM payara/micro:6.2023.12-jdk17

@@ -19,7 +19,8 @@ spec:
     spec:
       containers:
         - name: payments-service
-          image: hassan514saissi/payments-service:1.1
+          # 1.2 = the version with JWT verification: build and push it before applying
+          image: hassan514saissi/payments-service:1.2
           ports:
             - containerPort: 8085
           env:
@@ -46,6 +47,18 @@ spec:
               value: "payments-service"
             - name: SERVICE_ADDRESS
               value: "http://payments-service:8085"
+            # LAB 9 Problem 2: JWT verification. The service only receives the PUBLIC key
+            # of Auth (ConfigMap jwt-public-key), never the private one.
+            - name: JWT_PUBLIC_KEY_PATH
+              value: "/etc/jwt/jwt-public.pem"
+            - name: JWT_ISSUER
+              value: "auth-service"
+            - name: JWT_AUDIENCE
+              value: "payments-service"
+          volumeMounts:
+            - name: jwt-public-key
+              mountPath: /etc/jwt
+              readOnly: true
           resources:
             requests:
               # LAB 9: the HPA computes utilization as (CPU usage / CPU request),
@@ -62,3 +75,10 @@ spec:
               port: 8085
             initialDelaySeconds: 30
             periodSeconds: 10
+      volumes:
+        # Created once per namespace:
+        #   kubectl create configmap jwt-public-key --from-file=jwt-public.pem -n msoa-labs
+        # The Pods stay in ContainerCreating until it exists (they never run without the key).
+        - name: jwt-public-key
+          configMap:
+            name: jwt-public-key
