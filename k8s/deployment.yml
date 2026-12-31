@@ -17,10 +17,13 @@ spec:
       labels:
         app: payments-service
     spec:
+      securityContext:
+        fsGroup: 1000 # user "payara" of the image can read the Secret files (mode 0440)
       containers:
         - name: payments-service
-          # 1.2 = the version with JWT verification: build and push it before applying
-          image: hassan514saissi/payments-service:1.2
+          # 1.3 = JWT verification (Problem 2) + mTLS towards Orders (Problem 3):
+          # build and push it before applying
+          image: hassan514saissi/payments-service:1.3
           ports:
             - containerPort: 8085
           env:
@@ -31,8 +34,13 @@ spec:
               value: "jdbc:postgresql://cockroachdb:26257/payments_db?user=root&sslmode=disable"
             - name: FRONTEND_URL
               value: "http://localhost:5173"
+            # LAB 9 Problem 3: Orders is called on its internal mTLS port
             - name: ORDERS_SERVICE_URL
-              value: "http://orders-service:8084/api/orders"
+              value: "https://orders-service:8444/internal/orders"
+            - name: MTLS_ENABLED
+              value: "true"
+            - name: MTLS_CERT_DIR
+              value: "/etc/mtls"
             - name: RABBITMQ_HOST
               value: "rabbitmq"
             - name: RABBITMQ_PORT
@@ -59,6 +67,10 @@ spec:
             - name: jwt-public-key
               mountPath: /etc/jwt
               readOnly: true
+            # LAB 9 Problem 3: tls.crt, tls.key, ca.crt of payments-service
+            - name: mtls
+              mountPath: /etc/mtls
+              readOnly: true
           resources:
             requests:
               # LAB 9: the HPA computes utilization as (CPU usage / CPU request),
@@ -82,3 +94,9 @@ spec:
         - name: jwt-public-key
           configMap:
             name: jwt-public-key
+        # Created once per namespace (Problem 3): Secret with tls.crt, tls.key and ca.crt
+        # The Pods stay in ContainerCreating until it exists.
+        - name: mtls
+          secret:
+            secretName: mtls-payments-service
+            defaultMode: 0440

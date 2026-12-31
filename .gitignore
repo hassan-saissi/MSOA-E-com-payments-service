@@ -11,3 +11,5 @@ k8s/test
 test-tokens.json
 *.jwt
 tokens/
+*.key
+mtls/

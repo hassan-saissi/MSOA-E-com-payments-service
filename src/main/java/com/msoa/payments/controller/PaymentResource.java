@@ -3,6 +3,7 @@ package com.msoa.payments.controller;
 import com.msoa.payments.messaging.ShipmentPublisher;
 import com.msoa.payments.model.Payment;
 import com.msoa.payments.security.ApiError;
+import com.msoa.payments.security.MtlsHttpClient;
 import com.msoa.payments.service.PaymentService;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.*;
@@ -51,8 +52,9 @@ public class PaymentResource {
     @ConfigProperty(name = "orders.service.url", defaultValue = "http://localhost:8084/api/orders")
     private String ordersServiceUrl;
 
-    private final HttpClient httpClient = HttpClient.newHttpClient();
-
+    // LAB 9 Problem 3: mTLS client (plain HTTP when MTLS_ENABLED is not true)
+    private final HttpClient httpClient = MtlsHttpClient.get();
+    
     private Response error(Response.Status status, String message) {
         String body = Json.createObjectBuilder().add("message", message).build().toString();
         return Response.status(status).entity(body).build();
