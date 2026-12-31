@@ -27,8 +27,17 @@ spec:
             - -c
             - |
               while true; do
-                wget -q -O /dev/null http://payments-service:8085/api/payments
+                wget -q -O /dev/null --header "Authorization: Bearer $LOAD_TOKEN" \
+                  http://payments-service:8085/api/payments
+                sleep 0.2
               done
+          env:
+            # LAB 9 P2 fix: /api/payments needs an ADMIN token, otherwise every request is a cheap 401
+            - name: LOAD_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: payments-load-token
+                  key: token
           resources:
             requests:
               cpu: "50m"
@@ -36,3 +45,11 @@ spec:
             limits:
               cpu: "200m"
               memory: "32Mi"
+
+# TOKEN=$(python -I -c "import json;print(json.load(open('test-tokens.json'))['validAdmin'])" | tr -d '\r\n')
+
+# kubectl create secret generic payments-load-token \
+#   --from-literal=token="$TOKEN" -n msoa-labs \
+#   --dry-run=client -o yaml | kubectl apply -f - -n msoa-labs
+
+              

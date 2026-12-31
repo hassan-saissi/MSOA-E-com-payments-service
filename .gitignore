@@ -3,6 +3,11 @@ target/
 .classpath
 .project
 *.log
-*.dbnode_modules/
+*.db
 node_modules/
 k8s/gateway
+k8s/test
+*.pem
+test-tokens.json
+*.jwt
+tokens/
