@@ -5,7 +5,6 @@ import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.crypto.RSASSAVerifier;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
-
 import java.security.interfaces.RSAPublicKey;
 import java.text.ParseException;
 import java.time.Instant;
@@ -25,7 +24,6 @@ import java.util.List;
  * </ol>
  */
 public final class JwtVerifier {
-
     private final RSAPublicKey publicKey;
     private final ClaimsPolicy policy;
 
@@ -45,11 +43,9 @@ public final class JwtVerifier {
         } catch (ParseException e) {
             throw new JwtException("Malformed token");
         }
-
         if (!JWSAlgorithm.RS256.equals(jwt.getHeader().getAlgorithm())) {
             throw new JwtException("Unsupported signing algorithm");
         }
-
         try {
             if (!jwt.verify(new RSASSAVerifier(publicKey))) {
                 throw new JwtException("Invalid token signature");
@@ -57,31 +53,33 @@ public final class JwtVerifier {
         } catch (JOSEException e) {
             throw new JwtException("Invalid token signature");
         }
-
         JWTClaimsSet claims;
         String role;
         String email;
-
+        String tokenUse;
+        String clientId;
+        String scope;
         try {
             // Read the raw JWT payload
             Object rawSubject = jwt.getPayload()
                     .toJSONObject()
                     .get("sub");
-
             // Subject must be a non-empty String
             if (!(rawSubject instanceof String) ||
                     ((String) rawSubject).isBlank()) {
                 throw new JwtException("Malformed token claims");
             }
-
             claims = jwt.getJWTClaimsSet();
             role = claims.getStringClaim("role");
             email = claims.getStringClaim("email");
-
+            // LAB9 Problem 4: partner tokens (a claim of the wrong type is a malformed
+            // token)
+            tokenUse = claims.getStringClaim("token_use");
+            clientId = claims.getStringClaim("client_id");
+            scope = claims.getStringClaim("scope");
         } catch (ParseException e) {
             throw new JwtException("Malformed token claims");
         }
-
         List<String> audience = claims.getAudience();
         return policy.check(new ClaimsPolicy.Claims(
                 claims.getIssuer(),
@@ -91,7 +89,10 @@ public final class JwtVerifier {
                 claims.getSubject(),
                 role,
                 email,
-                claims.getJWTID()), now);
+                claims.getJWTID(),
+                tokenUse,
+                clientId,
+                scope), now);
     }
 
     private static Long seconds(Date date) {
