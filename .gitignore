@@ -13,3 +13,4 @@ test-tokens.json
 tokens/
 *.key
 mtls/
+*.crt
